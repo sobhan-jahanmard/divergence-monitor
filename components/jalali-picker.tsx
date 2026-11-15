@@ -14,20 +14,22 @@ import { digits, gregorian, localDate, tehranToday, today } from "@/lib/date";
 import { number } from "@/lib/format";
 import { Button, Input } from "./ui";
 export function JalaliPicker({
+  id,
   value,
   onChange,
   invalid,
+  describedBy,
 }: {
+  id?: string;
   value: string;
   onChange: (v: string) => void;
   invalid?: boolean;
+  describedBy?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [month, setMonth] = useState(() => {
-    const selected = gregorian(value);
-    const current = tehranToday();
-    return startOfMonth(localDate(selected && selected <= current ? selected : current));
-  });
+  const [month, setMonth] = useState(() =>
+    startOfMonth(localDate(tehranToday())),
+  );
   const currentDay = today();
   const currentMonth = currentDay.slice(0, 7);
   const first = (getDay(month) + 1) % 7;
@@ -35,8 +37,10 @@ export function JalaliPicker({
     <div>
       <div className="date-field">
         <Input
-          aria-label="تاریخ شمسی"
+          id={id}
+          aria-label={id ? undefined : "تاریخ شمسی"}
           aria-invalid={invalid}
+          aria-describedby={describedBy}
           dir="ltr"
           placeholder="۱۴۰۵/۰۷/۲۸"
           value={value}
@@ -47,7 +51,20 @@ export function JalaliPicker({
           variant="ghost"
           aria-label="انتخاب تاریخ"
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            if (!open) {
+              const selected = gregorian(value);
+              const current = tehranToday();
+              setMonth(
+                startOfMonth(
+                  localDate(
+                    selected && selected <= current ? selected : current,
+                  ),
+                ),
+              );
+            }
+            setOpen(!open);
+          }}
         >
           <CalendarDays size={19} />
         </Button>

@@ -1,5 +1,5 @@
 "use client";
-import { useId, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import {
   ResponsiveContainer,
   LineChart,
@@ -9,6 +9,11 @@ import {
   CartesianGrid,
   Tooltip,
   ReferenceLine,
+  ZIndexLayer,
+  usePlotArea,
+  useXAxisScale,
+  useYAxisScale,
+  type YAxisProps,
 } from "recharts";
 import {
   ArrowUpLeft,
@@ -29,6 +34,9 @@ import { jalali } from "@/lib/date";
 import type { PriceItem, PriceRecord, Aggregation } from "@/lib/types";
 import { PointDetailsDialog } from "./point-details-dialog";
 import { ChartAverageLine } from "./chart-average-line";
+import { ChartDateRange, type ChartRange } from "./chart-date-range";
+import { ChartComparison } from "./chart-comparison";
+import { Button } from "./ui";
 const metrics = [
   {
     key: "toman",
@@ -52,22 +60,148 @@ const metrics = [
     icon: Coins,
   },
 ] as const;
+const priceDomain: YAxisProps["domain"] = ["auto", "auto"];
+const emptyDomain: YAxisProps["domain"] = [0, 1];
+const formatYAxisTick = (value: number) => number(value, 2);
+
+type ChartPoint = Point & {
+  key: string;
+  displayLabel: string;
+  hasNotes: boolean;
+};
+type Metric = (typeof metrics)[number];
+
+function PointGuides({
+  metric,
+  activePoint,
+  comparisonPoints,
+}: {
+  metric: Metric;
+  activePoint: ChartPoint | undefined;
+  comparisonPoints: ChartPoint[];
+}) {
+  const area = usePlotArea();
+  const xScale = useXAxisScale();
+  const yScale = useYAxisScale();
+  const guides = comparisonPoints.map((point, index) => ({
+    point,
+    color: index === 0 ? "#196954" : "#755094",
+    dash: index === 0 ? "6 4" : "2 4",
+  }));
+  return (
+    <ZIndexLayer zIndex={700}>
+      <g aria-hidden="true" pointerEvents="none">
+        {area &&
+          [
+            ...guides,
+            ...(activePoint
+              ? [{ point: activePoint, color: "#53675d", dash: undefined }]
+              : []),
+          ].map(({ point, color, dash }) => {
+            const x = xScale?.(point.key, { position: "middle" });
+            const value = point[metric.key];
+            const y = value === null ? undefined : yScale?.(value);
+            if (x === undefined) return null;
+            return (
+              <g key={`${dash ?? "hover"}-${point.key}`}>
+                <line
+                  className={
+                    dash ? "chart-comparison-guide" : "chart-hover-guide"
+                  }
+                  x1={x}
+                  x2={x}
+                  y1={area.y}
+                  y2={area.y + area.height}
+                  stroke={color}
+                  strokeDasharray={dash}
+                />
+                {y !== undefined && (
+                  <circle
+                    className={dash ? undefined : "chart-hover-dot"}
+                    cx={x}
+                    cy={y}
+                    r={dash ? 11 : 7}
+                    fill={
+                      dash ? "none" : point.hasNotes ? "#b54444" : metric.color
+                    }
+                    stroke={dash ? color : "white"}
+                    strokeWidth={2}
+                  />
+                )}
+              </g>
+            );
+          })}
+      </g>
+    </ZIndexLayer>
+  );
+}
+
+function chartPoints(records: PriceRecord[], mode: Aggregation): ChartPoint[] {
+  const points = aggregate(records, mode);
+  let occurrence = 1;
+  return points.map((point, index) => {
+    const repeated = points[index - 1]?.label === point.label;
+    occurrence = repeated ? occurrence + 1 : 1;
+    const label = digitsFa(point.label);
+    return {
+      ...point,
+      key: mode === "daily" ? point.records[0].id : point.label,
+      hasNotes: point.records.some((record) => record.notes?.trim()),
+      displayLabel:
+        repeated || points[index + 1]?.label === point.label
+          ? `${label} (ثبت ${number(occurrence, 0)})`
+          : label,
+    };
+  });
+}
+
 function Chart({
   points,
+  pointsByKey,
   metric,
   average,
+  activePoint,
+  comparisonPoints,
+  comparing,
+  onHover,
   onSelectPoint,
 }: {
-  points: Point[];
-  metric: (typeof metrics)[number];
+  points: ChartPoint[];
+  pointsByKey: Map<string, ChartPoint>;
+  metric: Metric;
   average: number | null;
-  onSelectPoint: (point: Point, trigger: SVGGElement) => void;
+  activePoint: ChartPoint | undefined;
+  comparisonPoints: ChartPoint[];
+  comparing: boolean;
+  onHover: (key: string | null) => void;
+  onSelectPoint: (point: ChartPoint, trigger: SVGGElement) => void;
 }) {
   const { latest, change } = latestChange(points, metric.key);
   const Icon = metric.icon;
   const chartId = useId();
+  const formatXAxisTick = useCallback(
+    (key: string) => digitsFa(pointsByKey.get(key)?.label ?? ""),
+    [pointsByKey],
+  );
   const [averageY, setAverageY] = useState<number | null>(null);
   const averageActive = averageY !== null;
+  const averageLine = useMemo(
+    () =>
+      average === null ? null : (
+        <ReferenceLine
+          y={average}
+          ifOverflow="extendDomain"
+          shape={
+            <ChartAverageLine
+              label={`${number(average, 2)} ${metric.unit}`}
+              color={metric.color}
+              onActiveChange={setAverageY}
+            />
+          }
+        />
+      ),
+    [average, metric],
+  );
   return (
     <section className="chart-card">
       <div className="chart-heading">
@@ -95,21 +229,14 @@ function Chart({
             <bdi>{number(Math.abs(change))}٪</bdi>
           </span>
         )}
-        <span className="comparison">نسبت به مقدار معتبر قبلی</span>
+        {change !== null && (
+          <span className="comparison">نسبت به مقدار معتبر قبلی</span>
+        )}
       </div>
-      {latest === null ? (
+      {points.length === 0 ? (
         <div className="chart-empty">
           <ChartNoAxesCombined size={30} />
-          <p>داده‌ای برای نمایش وجود ندارد</p>
-          <small>
-            برای مشاهده روند، قیمت{" "}
-            {metric.key === "usdt"
-              ? "تتر"
-              : metric.key === "gold"
-                ? "طلا"
-                : "مورد انتخاب‌شده"}{" "}
-            را ثبت کنید.
-          </small>
+          <p>در این بازه رکوردی وجود ندارد</p>
         </div>
       ) : (
         <div className="chart-container" dir="ltr">
@@ -117,6 +244,10 @@ function Chart({
             <LineChart
               data={points}
               margin={{ top: 16, right: 16, left: 24, bottom: 8 }}
+              onMouseMove={({ activeLabel }) =>
+                onHover(typeof activeLabel === "string" ? activeLabel : null)
+              }
+              onMouseLeave={() => onHover(null)}
             >
               <CartesianGrid
                 vertical={false}
@@ -124,43 +255,52 @@ function Chart({
                 strokeDasharray="4 4"
               />
               <XAxis
-                dataKey="label"
+                dataKey="key"
                 tickLine={false}
                 axisLine={false}
                 minTickGap={36}
                 tick={{ fill: "#88938f", fontSize: 11 }}
-                tickFormatter={(v) => digitsFa(String(v))}
+                tickFormatter={formatXAxisTick}
                 dy={12}
               />
               <YAxis
                 tickLine={false}
                 axisLine={false}
                 width={74}
-                tick={{ fill: "#88938f", fontSize: 11 }}
-                tickFormatter={(v) => number(v, 2)}
-                domain={["auto", "auto"]}
+                tick={latest !== null && { fill: "#88938f", fontSize: 11 }}
+                tickFormatter={formatYAxisTick}
+                domain={latest === null ? emptyDomain : priceDomain}
               />
               <Tooltip
-                cursor={averageActive ? false : undefined}
-                content={({ active, payload, label }) => {
+                cursor={false}
+                filterNull={false}
+                content={({ active, label }) => {
                   if (averageActive) return null;
-                  const val = payload?.[0]?.value;
-                  const point = payload?.[0]?.payload as Point | undefined;
-                  const annotated =
-                    point?.records.filter((record) => record.notes?.trim()) ??
-                    [];
-                  return active && val !== null && val !== undefined ? (
+                  const point =
+                    typeof label === "string"
+                      ? pointsByKey.get(label)
+                      : undefined;
+                  if (!active || !point) return null;
+                  const annotated = point.records.filter((record) =>
+                    record.notes?.trim(),
+                  );
+                  return (
                     <div className="chart-tooltip" dir="rtl">
-                      <small>{digitsFa(String(label))}</small>
-                      <strong>
-                        {number(Number(val), 2)} {metric.unit}
-                      </strong>
+                      <small>{point.displayLabel}</small>
+                      {metrics.map(({ key, unit }) => (
+                        <span key={key}>
+                          <strong>
+                            {point[key] === null ? "—" : number(point[key], 2)}
+                          </strong>{" "}
+                          {unit}
+                        </span>
+                      ))}
                       {annotated.length > 0 && (
                         <div className="chart-note-preview">
                           <b>توضیحات</b>
                           {annotated.slice(0, 3).map((record) => (
                             <p key={record.id}>
-                              {point && point.records.length > 1 && (
+                              {point.records.length > 1 && (
                                 <small>
                                   {digitsFa(jalali(record.record_date))} ·{" "}
                                 </small>
@@ -178,34 +318,20 @@ function Chart({
                           )}
                         </div>
                       )}
-                      <small>برای مشاهدهٔ ورودی‌ها روی نقطه کلیک کنید</small>
                     </div>
-                  ) : null;
+                  );
                 }}
               />
-              {metric.key !== "toman" && average !== null && (
-                <ReferenceLine
-                  y={average}
-                  ifOverflow="extendDomain"
-                  shape={
-                    <ChartAverageLine
-                      label={`${number(average, 2)} ${metric.unit}`}
-                      color={metric.color}
-                      onActiveChange={setAverageY}
-                    />
-                  }
-                />
-              )}
+              {averageLine}
               <Line
+                key="price-series"
                 type="linear"
                 dataKey={metric.key}
                 stroke={metric.color}
                 strokeWidth={2.5}
                 dot={({ cx, cy, payload, index }) => {
-                  const point: Point = payload;
-                  const hasNotes = point.records.some((record) =>
-                    record.notes?.trim(),
-                  );
+                  const point: ChartPoint = payload;
+                  const { hasNotes } = point;
                   const pointColor = hasNotes ? "#b54444" : metric.color;
                   if (
                     cx === undefined ||
@@ -220,8 +346,16 @@ function Chart({
                       className="chart-point"
                       role="button"
                       tabIndex={0}
-                      aria-haspopup="dialog"
-                      aria-label={`جزئیات ${digitsFa(point.label)}، ${number(point[metric.key]!, 2)} ${metric.unit}${hasNotes ? "، دارای توضیحات" : ""}`}
+                      aria-haspopup={comparing ? undefined : "dialog"}
+                      aria-pressed={
+                        comparing ? comparisonPoints.includes(point) : undefined
+                      }
+                      aria-label={`${comparing ? "انتخاب" : "جزئیات"} ${point.displayLabel}، ${number(point[metric.key]!, 2)} ${metric.unit}${hasNotes ? "، دارای توضیحات" : ""}`}
+                      onFocus={(event) => {
+                        if (event.currentTarget.matches(":focus-visible"))
+                          onHover(point.key);
+                      }}
+                      onBlur={() => onHover(null)}
                       onClick={(event) =>
                         onSelectPoint(point, event.currentTarget)
                       }
@@ -259,8 +393,18 @@ function Chart({
                 connectNulls={false}
                 isAnimationActive={false}
               />
+              <PointGuides
+                metric={metric}
+                activePoint={activePoint}
+                comparisonPoints={comparisonPoints}
+              />
             </LineChart>
           </ResponsiveContainer>
+          {latest === null && (
+            <p className="chart-no-values">
+              در این بازه داده‌ای برای این نمودار ثبت نشده است.
+            </p>
+          )}
           {averageY !== null && average !== null && (
             <div
               className="chart-tooltip chart-average-tooltip"
@@ -290,9 +434,7 @@ function Chart({
           </span>
         )}
       </div>
-      {points.some((point) =>
-        point.records.some((record) => record.notes?.trim()),
-      ) && (
+      {points.some((point) => point.hasNotes) && (
         <p className="chart-notes-legend">
           <span />
           نقطهٔ قرمز: دارای توضیحات
@@ -304,6 +446,136 @@ function Chart({
 function digitsFa(s: string) {
   return s.replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
 }
+
+function HistoryCharts({
+  records,
+  items,
+  mode,
+}: {
+  records: PriceRecord[];
+  items: PriceItem[];
+  mode: Aggregation;
+}) {
+  const points = useMemo(() => chartPoints(records, mode), [records, mode]);
+  const pointsByKey = useMemo(
+    () => new Map(points.map((point) => [point.key, point])),
+    [points],
+  );
+  const averages = useMemo(
+    () => ({
+      toman: null,
+      usdt: averagePrice(records, "usdt"),
+      gold: averagePrice(records, "gold"),
+    }),
+    [records],
+  );
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const activePoint =
+    activeKey === null ? undefined : pointsByKey.get(activeKey);
+  const [comparing, setComparing] = useState(false);
+  const [comparisonKeys, setComparisonKeys] = useState<string[]>([]);
+  const comparisonPoints = useMemo(
+    () => points.filter((point) => comparisonKeys.includes(point.key)),
+    [points, comparisonKeys],
+  );
+  const [start, end] = comparisonPoints;
+  const [detailPoint, setDetailPoint] = useState<ChartPoint | null>(null);
+  const pointTrigger = useRef<string | null>(null);
+
+  function selectPoint(point: ChartPoint, trigger: SVGGElement) {
+    if (comparing) {
+      setComparisonKeys((keys) => {
+        const selected = keys.filter((key) => pointsByKey.has(key));
+        if (selected.includes(point.key)) return selected;
+        return selected.length === 1 ? [...selected, point.key] : [point.key];
+      });
+      return;
+    }
+    pointTrigger.current = trigger.id;
+    setDetailPoint(point);
+  }
+
+  return (
+    <>
+      {points.length > 0 && (
+        <div className="chart-selection">
+          <p className="chart-instructions" aria-live="polite">
+            {!comparing
+              ? "برای مشاهدهٔ ورودی‌ها روی یک نقطه کلیک کنید."
+              : end
+                ? "برای مقایسهٔ تازه، دو نقطهٔ دیگر انتخاب کنید یا انتخاب‌ها را پاک کنید."
+                : start
+                  ? `نقطهٔ ${start.displayLabel} انتخاب شد. نقطهٔ دوم را از هر نمودار انتخاب کنید.`
+                  : "دو نقطه را از هرکدام از نمودارها انتخاب کنید."}
+          </p>
+          <div className="chart-selection-actions">
+            <Button
+              type="button"
+              variant="outline"
+              aria-pressed={comparing}
+              disabled={points.length < 2}
+              onClick={() => {
+                setComparing(!comparing);
+                setComparisonKeys([]);
+              }}
+            >
+              <ChartNoAxesCombined size={16} aria-hidden="true" />
+              مقایسهٔ دو نقطه
+            </Button>
+            {comparing && start && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setComparisonKeys([])}
+              >
+                پاک‌کردن انتخاب‌ها
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      {start && end && (
+        <ChartComparison
+          startLabel={start.displayLabel}
+          endLabel={end.displayLabel}
+          rows={metrics.map(({ key, title, unit, color }) => ({
+            title,
+            unit,
+            color,
+            start: start[key],
+            end: end[key],
+          }))}
+        />
+      )}
+      <div className="charts">
+        {metrics.map((metric) => (
+          <Chart
+            key={metric.key}
+            points={points}
+            pointsByKey={pointsByKey}
+            metric={metric}
+            average={averages[metric.key]}
+            activePoint={activePoint}
+            comparisonPoints={comparisonPoints}
+            comparing={comparing}
+            onHover={setActiveKey}
+            onSelectPoint={selectPoint}
+          />
+        ))}
+      </div>
+      <PointDetailsDialog
+        point={detailPoint}
+        items={items}
+        onClose={() => setDetailPoint(null)}
+        onRestoreFocus={() => {
+          if (pointTrigger.current)
+            document.getElementById(pointTrigger.current)?.focus();
+        }}
+      />
+    </>
+  );
+}
+
 export function Dashboard({
   records,
   items,
@@ -313,12 +585,27 @@ export function Dashboard({
 }) {
   const [mode, setMode] = useState<Aggregation>("daily");
   const [selectedItemId, setSelectedItemId] = useState(items[0]?.id ?? "");
-  const [selectedPoint, setSelectedPoint] = useState<Point | null>(null);
-  const pointTrigger = useRef<string | null>(null);
-  const selectedRecords = records.filter(
-    (record) => record.item_id === selectedItemId,
+  const [range, setRange] = useState<ChartRange | null>(null);
+  const selectedRecords = useMemo(
+    () =>
+      records
+        .filter((record) => record.item_id === selectedItemId)
+        .sort((a, b) => a.record_date.localeCompare(b.record_date)),
+    [records, selectedItemId],
   );
-  const points = aggregate(selectedRecords, mode);
+  const firstDate = selectedRecords[0]?.record_date;
+  const lastDate = selectedRecords.at(-1)?.record_date;
+  const visibleRecords = useMemo(
+    () =>
+      range
+        ? selectedRecords.filter(
+            (record) =>
+              record.record_date >= range.start &&
+              record.record_date <= range.end,
+          )
+        : selectedRecords,
+    [range, selectedRecords],
+  );
   return (
     <>
       <div className="item-selector">
@@ -328,7 +615,10 @@ export function Dashboard({
         <select
           id="dashboard-item"
           value={selectedItemId}
-          onChange={(event) => setSelectedItemId(event.target.value)}
+          onChange={(event) => {
+            setSelectedItemId(event.target.value);
+            setRange(null);
+          }}
         >
           {items.map((item) => (
             <option key={item.id} value={item.id}>
@@ -341,7 +631,7 @@ export function Dashboard({
         <div>
           <h2>روند تاریخی قیمت‌ها</h2>
           <p>
-            {number(selectedRecords.length, 0)} رکورد ثبت‌شده <span>·</span>{" "}
+            {number(visibleRecords.length, 0)} رکورد در بازه <span>·</span>{" "}
             {mode === "daily"
               ? "مقادیر روزانه"
               : "میانگین " + (mode === "monthly" ? "ماهانه" : "سالانه")}
@@ -366,37 +656,19 @@ export function Dashboard({
           ))}
         </div>
       </div>
-      {points.length > 0 && (
-        <p className="chart-instructions">
-          برای مشاهدهٔ قیمت و نرخ‌های ورودی، روی هر نقطه کلیک کنید.
-        </p>
+      {firstDate && lastDate && (
+        <ChartDateRange
+          key={selectedItemId}
+          bounds={{ start: firstDate, end: lastDate }}
+          range={range}
+          onChange={setRange}
+        />
       )}
-      <div className="charts">
-        {metrics.map((metric) => (
-          <Chart
-            key={metric.key}
-            points={points}
-            metric={metric}
-            average={
-              metric.key === "toman"
-                ? null
-                : averagePrice(selectedRecords, metric.key)
-            }
-            onSelectPoint={(point, trigger) => {
-              pointTrigger.current = trigger.id;
-              setSelectedPoint(point);
-            }}
-          />
-        ))}
-      </div>
-      <PointDetailsDialog
-        point={selectedPoint}
+      <HistoryCharts
+        key={`${selectedItemId}-${mode}-${range?.start ?? ""}-${range?.end ?? ""}`}
+        records={visibleRecords}
         items={items}
-        onClose={() => setSelectedPoint(null)}
-        onRestoreFocus={() => {
-          if (pointTrigger.current)
-            document.getElementById(pointTrigger.current)?.focus();
-        }}
+        mode={mode}
       />
       <p className="footnote">
         همه مبالغ این سامانه به تومان ثبت می‌شوند. میانگین‌ها بر اساس تقویم شمسی

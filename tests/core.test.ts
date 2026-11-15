@@ -5,6 +5,7 @@ import {
   convert,
   latestChange,
   pageNumber,
+  percentChange,
 } from "../lib/metrics";
 import { gregorian, jalali, tehranToday, today } from "../lib/date";
 import { priceSchema, idSchema, itemNameSchema } from "../lib/validations";
@@ -92,6 +93,14 @@ describe("financial calculations", () => {
       "daily",
     );
     expect(latestChange(p, "usdt")).toEqual({ latest: 15, change: 50 });
+  });
+  it("reports signed endpoint changes and requires both comparison values", () => {
+    expect(percentChange(100, 150)).toBe(50);
+    expect(percentChange(100, 75)).toBe(-25);
+    expect(percentChange(100, 100)).toBe(0);
+    expect(percentChange(100, null)).toBeNull();
+    expect(percentChange(null, 100)).toBeNull();
+    expect(percentChange(0, 100)).toBeNull();
   });
   it("retains daily gaps and sorts chronologically", () => {
     const p = aggregate(

@@ -45,16 +45,19 @@ export function aggregate(records: PriceRecord[], mode: Aggregation): Point[] {
     };
   });
 }
+export function percentChange(start: number | null, end: number | null) {
+  if (start === null || start === 0 || end === null) return null;
+  return ((end - start) / start) * 100;
+}
 export function latestChange(points: Point[], key: "toman" | "usdt" | "gold") {
   const valid = points
     .map((p) => p[key])
     .filter((v): v is number => v !== null);
   const latest = valid.at(-1) ?? null;
-  const prev = valid.at(-2);
+  const prev = valid.at(-2) ?? null;
   return {
     latest,
-    change:
-      latest !== null && prev !== undefined ? (latest / prev - 1) * 100 : null,
+    change: percentChange(prev, latest),
   };
 }
 export function averagePrice(records: PriceRecord[], key: "usdt" | "gold") {

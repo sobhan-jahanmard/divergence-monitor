@@ -234,6 +234,126 @@ input:focus-visible {
   color: var(--primary);
   font-weight: 600;
 }
+.chart-range,
+.chart-comparison {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.chart-range-controls,
+.chart-range-actions,
+.chart-selection,
+.chart-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.chart-range-controls {
+  align-items: flex-start;
+}
+.chart-range-field {
+  display: grid;
+  gap: 6px;
+  flex: 0 1 240px;
+  min-width: 0;
+}
+.chart-range-field label {
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+}
+.chart-range-actions {
+  margin-top: 24px;
+}
+.chart-range .button,
+.chart-selection .button {
+  min-height: 44px;
+}
+.chart-selection {
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.chart-selection .button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: #e9f4ef;
+  color: #195b4b;
+}
+.chart-comparison:focus-visible {
+  outline: 3px solid #8bc7b5;
+  outline-offset: 2px;
+}
+.chart-comparison-period {
+  margin-top: 4px;
+  color: #53675d;
+  font-size: 12px;
+}
+.chart-comparison ul {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.chart-comparison li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(6rem, auto);
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.chart-comparison-metric {
+  overflow-wrap: anywhere;
+}
+.chart-comparison-metric h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.chart-comparison-metric small {
+  color: #53675d;
+  font-size: 11px;
+}
+.chart-comparison-track {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: #eef2f0;
+}
+.chart-comparison-track::before,
+.chart-comparison-track span {
+  position: absolute;
+  inset-block: 0;
+}
+.chart-comparison-track::before {
+  content: "";
+  left: 50%;
+  width: 1px;
+  background: #98aaa0;
+}
+.chart-comparison-track span {
+  border-radius: 3px;
+}
+.chart-comparison-change {
+  text-align: end;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 560px) {
+  .chart-range-field {
+    flex-basis: 100%;
+  }
+  .chart-range-actions {
+    margin-top: 0;
+  }
+  .chart-comparison li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .chart-comparison-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
 .charts {
   display: grid;
   gap: 20px;
@@ -315,10 +435,20 @@ input:focus-visible {
   margin-top: 15px;
 }
 .chart-instructions {
-  margin-bottom: 14px;
   color: #53675d;
   font-size: 12px;
   line-height: 1.9;
+}
+.chart-no-values {
+  position: absolute;
+  top: 18px;
+  right: 24px;
+  left: 100px;
+  color: #53675d;
+  direction: rtl;
+  pointer-events: none;
+  text-align: center;
+  font-size: 12px;
 }
 .chart-point {
   cursor: pointer;
@@ -428,7 +558,7 @@ input:focus-visible {
   border-radius: 50%;
 }
 .chart-tooltip {
-  max-width: 290px;
+  max-width: min(290px, 64vw);
   background: white;
   border: 1px solid var(--border);
   border-radius: 8px;
