@@ -430,7 +430,7 @@ export function PriceFormDialog({
                 className="input notes-input"
                 rows={3}
                 maxLength={2000}
-                placeholder="مثلاً دلیل تغییر قیمت یا شرایط این معامله"
+                placeholder="موقعیت ملکی که واقعاً معامله شده (خارج از پیام)، متراژ، قیمت معامله و سال ساخت"
                 aria-invalid={!!form.formState.errors.notes}
                 aria-describedby={`${notesId}-hint${form.formState.errors.notes ? ` ${notesId}-error` : ""}`}
               />
