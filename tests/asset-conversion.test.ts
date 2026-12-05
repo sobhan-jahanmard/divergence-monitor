@@ -10,7 +10,6 @@ const date = "2024-06-10";
 const config = {
   ...defaultConversionConfig,
   houseItemId: "home",
-  minimumMonths: 2,
   costPct: { rial: 0, gold: 0, usdt: 0, house: 0 },
 };
 const market: MarketPrices = {
@@ -38,6 +37,8 @@ function record(
 }
 
 const baseline = [record("2024-03-21"), record("2024-04-21")];
+const fullRange = { start: "2024-03-21", end: date };
+const baselineRange = { start: "2024-03-21", end: "2024-04-21" };
 const recent = [
   record("2024-05-25", { gold_18k_price_toman: 245 }),
   record("2024-06-05", { gold_18k_price_toman: 230 }),
@@ -52,8 +53,9 @@ function signal(
   from: Asset,
   prices = market,
   settings = config,
+  range = fullRange,
 ) {
-  return evaluateConversions(rows, prices, settings).find(
+  return evaluateConversions(rows, prices, settings, range).find(
     (entry) => entry.from === from,
   );
 }
@@ -71,7 +73,7 @@ describe("asset conversion signals", () => {
       gold: null,
       currency: { ...market.currency!, value: 30 },
     };
-    const results = evaluateConversions(rows, today, config);
+    const results = evaluateConversions(rows, today, config, fullRange);
     expect(results).toHaveLength(4);
     expect(results.every(({ decision }) => decision === "hold")).toBe(true);
     expect(results).toContainEqual({
@@ -86,7 +88,7 @@ describe("asset conversion signals", () => {
     });
   });
 
-  it("shows persistent routes from house and tether to gold when neither cash-out qualifies", () => {
+  it("shows advantageous routes from house and tether to gold when neither cash-out qualifies", () => {
     const rows = [
       ...baseline,
       record("2024-05-25", {
@@ -111,10 +113,15 @@ describe("asset conversion signals", () => {
       currency: { ...market.currency!, value: 25 },
     };
     expect(
-      evaluateConversions(rows, today, {
-        ...config,
-        costPct: defaultConversionConfig.costPct,
-      }),
+      evaluateConversions(
+        rows,
+        today,
+        {
+          ...config,
+          costPct: defaultConversionConfig.costPct,
+        },
+        fullRange,
+      ),
     ).toMatchObject([
       { from: "rial", decision: "hold" },
       { from: "gold", decision: "hold" },
@@ -123,24 +130,26 @@ describe("asset conversion signals", () => {
     ]);
   });
 
-  it("uses two recent dates to confirm a destination and excludes the current month from valuation", () => {
-    const rows = [...baseline, ...recent];
-    const gold = signal(rows, "gold", market, onlyTether);
-    expect(gold).toMatchObject({
+  it("uses an inclusive selected range and evaluates even when only one older record matches", () => {
+    const older = record("2020-03-21");
+    const rows = [older, ...recent];
+    expect(
+      signal(rows, "gold", market, onlyTether, {
+        start: older.record_date,
+        end: older.record_date,
+      }),
+    ).toMatchObject({
       decision: "convert",
       route: { to: "usdt", advantagePct: expect.closeTo(100) },
     });
-    const oneWithoutAnEdge = { ...recent[0], gold_18k_price_toman: 100 };
     expect(
-      signal(
-        [...baseline, oneWithoutAnEdge, recent[1]],
-        "gold",
-        market,
-        onlyTether,
-      ),
+      signal(rows, "gold", market, onlyTether, {
+        start: recent[0].record_date,
+        end: recent[1].record_date,
+      }),
     ).toMatchObject({
       decision: "hold",
-      reason: "unconfirmed",
+      reason: "below-threshold",
     });
   });
 
@@ -150,19 +159,31 @@ describe("asset conversion signals", () => {
       costPct: { ...onlyTether.costPct, gold: 10, usdt: 10 },
     };
     expect(
-      signal([...baseline, ...recent], "gold", market, {
-        ...expensive,
-        minimumAdvantagePct: 62,
-      }),
+      signal(
+        [...baseline, ...recent],
+        "gold",
+        market,
+        {
+          ...expensive,
+          minimumAdvantagePct: 62,
+        },
+        baselineRange,
+      ),
     ).toMatchObject({
       decision: "convert",
       route: { to: "usdt", advantagePct: expect.closeTo(62) },
     });
     expect(
-      signal([...baseline, ...recent], "gold", market, {
-        ...expensive,
-        minimumAdvantagePct: 65,
-      }),
+      signal(
+        [...baseline, ...recent],
+        "gold",
+        market,
+        {
+          ...expensive,
+          minimumAdvantagePct: 65,
+        },
+        baselineRange,
+      ),
     ).toMatchObject({
       decision: "hold",
       reason: "below-threshold",
@@ -181,7 +202,9 @@ describe("asset conversion signals", () => {
       costPct: { ...config.costPct, rial: 75, usdt: 75 },
     };
     const rows = [...baseline, ...recent, latest, unrelated];
-    expect(signal(rows, "gold", market, onlyHouse)).toMatchObject({
+    expect(
+      signal(rows, "gold", market, onlyHouse, baselineRange),
+    ).toMatchObject({
       decision: "convert",
       route: { to: "house" },
     });
@@ -191,6 +214,7 @@ describe("asset conversion signals", () => {
         "gold",
         market,
         onlyHouse,
+        baselineRange,
       ),
     ).toMatchObject({
       decision: "hold",
@@ -198,14 +222,29 @@ describe("asset conversion signals", () => {
     });
   });
 
-  it("can signal cash when its relative improvement is confirmed on both dates", () => {
+  it("uses the latest eligible observation inside the range to confirm improving cash purchasing power", () => {
     const settings = {
       ...config,
       costPct: { ...config.costPct, house: 75, usdt: 75 },
     };
+    const rows = [
+      ...baseline,
+      ...recent,
+      record("2024-06-09", { gold_18k_price_toman: 195 }),
+    ];
     expect(
-      signal([...baseline, ...recent], "gold", market, settings),
-    ).toMatchObject({ decision: "convert", route: { to: "rial" } });
+      signal(rows, "gold", market, settings, {
+        ...fullRange,
+        end: "2024-06-05",
+      }),
+    ).toMatchObject({
+      decision: "convert",
+      route: { to: "rial" },
+    });
+    expect(signal(rows, "gold", market, settings)).toMatchObject({
+      decision: "hold",
+      reason: "unconfirmed",
+    });
   });
 
   it("ignores stale quotes, a USD fallback, and an outdated housing valuation", () => {
@@ -215,10 +254,15 @@ describe("asset conversion signals", () => {
       currency: { ...market.currency!, source: "tgju-usd" as const },
     };
     const rows = [...baseline, ...recent];
-    const results = evaluateConversions(rows, prices, {
-      ...config,
-      maximumHouseAgeDays: 2,
-    });
+    const results = evaluateConversions(
+      rows,
+      prices,
+      {
+        ...config,
+        maximumHouseAgeDays: 2,
+      },
+      fullRange,
+    );
     expect(
       results.every(
         (entry) => entry.decision === "hold" && entry.reason === "insufficient",
@@ -226,45 +270,33 @@ describe("asset conversion signals", () => {
     ).toBe(true);
   });
 
-  it("uses the latest valid same-day pair and requires distinct recent dates", () => {
-    const [earlier, latest] = recent;
+  it("includes every valid same-day observation in the current month", () => {
+    const day = "2024-06-05";
     const rows = [
       ...baseline,
-      earlier,
-      {
-        ...latest,
-        id: "old",
-        gold_18k_price_toman: 100,
-        created_at: "2024-06-05T08:00:00Z",
-      },
-      latest,
-      {
-        ...latest,
-        id: "missing",
-        gold_18k_price_toman: null,
-        created_at: "2024-06-05T18:00:00Z",
-      },
+      record(day, { id: "first", gold_18k_price_toman: 100 }),
+      record(day, { id: "second", gold_18k_price_toman: 225 }),
+      record(day, { id: "missing", gold_18k_price_toman: null }),
     ];
-    expect(signal(rows, "gold", market, onlyTether)).toMatchObject({
+    expect(
+      signal(rows, "gold", market, onlyTether, { start: day, end: day }),
+    ).toMatchObject({
       decision: "convert",
-      route: { to: "usdt" },
+      route: { to: "usdt", advantagePct: expect.closeTo(100 / 3) },
     });
-    expect(
-      signal(
-        rows.filter((row) => row !== earlier),
-        "gold",
-        market,
-        { ...onlyTether, recentWindowDays: 25 },
-      ),
-    ).toMatchObject({
-      decision: "hold",
-      reason: "insufficient",
-    });
-    expect(
-      signal(rows, "gold", market, { ...onlyTether, minimumMonths: 3 }),
-    ).toMatchObject({
-      decision: "hold",
-      reason: "insufficient",
-    });
+  });
+
+  it("does not fall back to other history for an empty chart or date range", () => {
+    for (const range of [null, { start: "2023-03-21", end: "2023-04-21" }]) {
+      expect(
+        evaluateConversions([...baseline, ...recent], market, config, range),
+      ).toMatchObject(
+        ["rial", "gold", "usdt", "house"].map((from) => ({
+          from,
+          decision: "hold",
+          reason: "insufficient",
+        })),
+      );
+    }
   });
 });

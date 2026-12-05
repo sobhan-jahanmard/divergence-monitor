@@ -1,4 +1,8 @@
 import { format, parse, isValid } from "date-fns-jalali";
+export type DateRange = { start: string; end: string };
+export function isInDateRange(date: string, range: DateRange) {
+  return date >= range.start && date <= range.end;
+}
 export function localDate(date: string) {
   return new Date(`${date}T12:00:00`);
 }

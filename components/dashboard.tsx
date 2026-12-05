@@ -1,5 +1,13 @@
 "use client";
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  use,
+  useCallback,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ResponsiveContainer,
   LineChart,
@@ -30,12 +38,19 @@ import {
   type Point,
 } from "@/lib/metrics";
 import { digitsFa, number } from "@/lib/format";
-import { jalali } from "@/lib/date";
-import type { PriceItem, PriceRecord, Aggregation } from "@/lib/types";
+import { isInDateRange, jalali, type DateRange } from "@/lib/date";
+import type {
+  PriceItem,
+  PriceRecord,
+  Aggregation,
+  MarketPrices,
+} from "@/lib/types";
 import { PointDetailsDialog } from "./point-details-dialog";
 import { ChartAverageLine } from "./chart-average-line";
-import { ChartDateRange, type ChartRange } from "./chart-date-range";
+import { ChartDateRange } from "./chart-date-range";
 import { ChartComparison } from "./chart-comparison";
+import { AssetConversionPanel } from "./asset-conversion-panel";
+import { MarketStrip } from "./market-strip";
 import { Button } from "./ui";
 const metrics = [
   {
@@ -580,16 +595,43 @@ function HistoryCharts({
   );
 }
 
-export function Dashboard({
+function MarketOverview({
   records,
   items,
+  marketRequest,
+  historyRange,
 }: {
   records: PriceRecord[];
   items: PriceItem[];
+  marketRequest: Promise<MarketPrices>;
+  historyRange: DateRange | null;
+}) {
+  const market = use(marketRequest);
+  return (
+    <>
+      <MarketStrip market={market} />
+      <AssetConversionPanel
+        records={records}
+        items={items}
+        market={market}
+        historyRange={historyRange}
+      />
+    </>
+  );
+}
+
+export function Dashboard({
+  records,
+  items,
+  marketRequest,
+}: {
+  records: PriceRecord[];
+  items: PriceItem[];
+  marketRequest: Promise<MarketPrices>;
 }) {
   const [mode, setMode] = useState<Aggregation>("daily");
   const [selectedItemId, setSelectedItemId] = useState(items[0]?.id ?? "");
-  const [range, setRange] = useState<ChartRange | null>(null);
+  const [range, setRange] = useState<DateRange | null>(null);
   const selectedRecords = useMemo(
     () =>
       records
@@ -599,19 +641,35 @@ export function Dashboard({
   );
   const firstDate = selectedRecords[0]?.record_date;
   const lastDate = selectedRecords.at(-1)?.record_date;
+  const bounds = useMemo(
+    () => (firstDate && lastDate ? { start: firstDate, end: lastDate } : null),
+    [firstDate, lastDate],
+  );
   const visibleRecords = useMemo(
     () =>
       range
-        ? selectedRecords.filter(
-            (record) =>
-              record.record_date >= range.start &&
-              record.record_date <= range.end,
+        ? selectedRecords.filter((record) =>
+            isInDateRange(record.record_date, range),
           )
         : selectedRecords,
     [range, selectedRecords],
   );
   return (
     <>
+      <Suspense
+        fallback={
+          <p className="market-strip market-quote-meta" role="status">
+            در حال دریافت قیمت بازار…
+          </p>
+        }
+      >
+        <MarketOverview
+          records={records}
+          items={items}
+          marketRequest={marketRequest}
+          historyRange={range ?? bounds}
+        />
+      </Suspense>
       <div className="item-selector">
         <label htmlFor="dashboard-item">
           نمودار کدام مورد را می‌خواهید ببینید؟
@@ -660,10 +718,10 @@ export function Dashboard({
           ))}
         </div>
       </div>
-      {firstDate && lastDate && (
+      {bounds && (
         <ChartDateRange
           key={selectedItemId}
-          bounds={{ start: firstDate, end: lastDate }}
+          bounds={bounds}
           range={range}
           onChange={setRange}
         />

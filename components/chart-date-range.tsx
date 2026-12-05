@@ -1,23 +1,21 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
-import { gregorian, jalali } from "@/lib/date";
+import { gregorian, jalali, type DateRange } from "@/lib/date";
 import { JalaliPicker } from "./jalali-picker";
 import { Button } from "./ui";
-
-export type ChartRange = { start: string; end: string };
 
 export function ChartDateRange({
   bounds,
   range,
   onChange,
 }: {
-  bounds: ChartRange;
-  range: ChartRange | null;
-  onChange: (range: ChartRange | null) => void;
+  bounds: DateRange;
+  range: DateRange | null;
+  onChange: (range: DateRange | null) => void;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState<ChartRange | null>(null);
+  const [draft, setDraft] = useState<DateRange | null>(null);
   const [error, setError] = useState<"start" | "end" | "order" | null>(null);
   const start = draft?.start ?? jalali((range ?? bounds).start);
   const end = draft?.end ?? jalali((range ?? bounds).end);
