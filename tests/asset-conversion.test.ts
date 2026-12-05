@@ -62,9 +62,9 @@ describe("asset conversion signals", () => {
   it("does not interpret long-run housing and tether appreciation as a reason to cash out", () => {
     const rows = [
       ...baseline,
-      record("2024-05-25", { price_toman: 1500, usdt_price_toman: 25 }),
-      record("2024-06-02", { price_toman: 1650, usdt_price_toman: 31 }),
-      record("2024-06-08", { price_toman: 1700, usdt_price_toman: 30.5 }),
+      record("2024-05-25", { price_toman: 2500, usdt_price_toman: 25 }),
+      record("2024-06-02", { price_toman: 3100, usdt_price_toman: 31 }),
+      record("2024-06-08", { price_toman: 3050, usdt_price_toman: 30.5 }),
     ];
     const today = {
       ...market,
@@ -86,6 +86,43 @@ describe("asset conversion signals", () => {
     });
   });
 
+  it("shows persistent routes from house and tether to gold when neither cash-out qualifies", () => {
+    const rows = [
+      ...baseline,
+      record("2024-05-25", {
+        price_toman: 2200,
+        usdt_price_toman: 22,
+        gold_18k_price_toman: 155,
+      }),
+      record("2024-06-02", {
+        price_toman: 2400,
+        usdt_price_toman: 24,
+        gold_18k_price_toman: 172,
+      }),
+      record("2024-06-08", {
+        price_toman: 2500,
+        usdt_price_toman: 25,
+        gold_18k_price_toman: 178,
+      }),
+    ];
+    const today = {
+      ...market,
+      gold: { ...market.gold!, value: 180 },
+      currency: { ...market.currency!, value: 25 },
+    };
+    expect(
+      evaluateConversions(rows, today, {
+        ...config,
+        costPct: defaultConversionConfig.costPct,
+      }),
+    ).toMatchObject([
+      { from: "rial", decision: "hold" },
+      { from: "gold", decision: "hold" },
+      { from: "usdt", decision: "convert", route: { to: "gold" } },
+      { from: "house", decision: "convert", route: { to: "gold" } },
+    ]);
+  });
+
   it("uses two recent dates to confirm a destination and excludes the current month from valuation", () => {
     const rows = [...baseline, ...recent];
     const gold = signal(rows, "gold", market, onlyTether);
@@ -93,10 +130,10 @@ describe("asset conversion signals", () => {
       decision: "convert",
       route: { to: "usdt", advantagePct: expect.closeTo(100) },
     });
-    const oneBelowToday = { ...recent[0], gold_18k_price_toman: 190 };
+    const oneWithoutAnEdge = { ...recent[0], gold_18k_price_toman: 100 };
     expect(
       signal(
-        [...baseline, oneBelowToday, recent[1]],
+        [...baseline, oneWithoutAnEdge, recent[1]],
         "gold",
         market,
         onlyTether,
@@ -150,7 +187,7 @@ describe("asset conversion signals", () => {
     });
     expect(
       signal(
-        [...baseline, ...recent, { ...latest, gold_18k_price_toman: 260 }],
+        [...baseline, ...recent, { ...latest, gold_18k_price_toman: 100 }],
         "gold",
         market,
         onlyHouse,
@@ -197,7 +234,7 @@ describe("asset conversion signals", () => {
       {
         ...latest,
         id: "old",
-        gold_18k_price_toman: 190,
+        gold_18k_price_toman: 100,
         created_at: "2024-06-05T08:00:00Z",
       },
       latest,

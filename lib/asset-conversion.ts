@@ -12,7 +12,7 @@ export type ConversionConfig = {
   maximumHouseAgeDays: number;
   recentWindowDays: number;
   maximumRecentObservationAgeDays: number;
-  minimumRelativeStrengthPct: number;
+  minimumRialStrengthPct: number;
   costPct: Record<Asset, number>;
 };
 
@@ -25,7 +25,7 @@ export const defaultConversionConfig: ConversionConfig = {
   maximumHouseAgeDays: 14,
   recentWindowDays: 60,
   maximumRecentObservationAgeDays: 21,
-  minimumRelativeStrengthPct: 2,
+  minimumRialStrengthPct: 2,
   costPct: { rial: 0, gold: 1, usdt: 0.5, house: 3 },
 };
 
@@ -101,7 +101,7 @@ function referenceRate(
   return sum / months.size;
 }
 
-function recentStrength(
+function recentRates(
   rates: Rate[],
   currentRate: number,
   today: string,
@@ -118,16 +118,15 @@ function recentStrength(
   )
     return null;
 
-  // Confirm housing movement with same-day recorded prices as well as the current estimate.
+  // A housing route must also hold at the exchange ratio recorded with that house price.
   const aligned = houseDate
     ? rates.find((rate) => rate.day === houseDate)
     : null;
   if (houseDate && !aligned) return null;
-  const effectiveRate = Math.max(currentRate, aligned?.logRatio ?? currentRate);
-  return (
-    Math.expm1(Math.min(latest.logRatio, previous.logRatio) - effectiveRate) *
-    100
-  );
+  return {
+    recentFloor: Math.min(latest.logRatio, previous.logRatio),
+    alignedRate: aligned?.logRatio ?? currentRate,
+  };
 }
 
 export function evaluateConversions(
@@ -181,14 +180,14 @@ export function evaluateConversions(
       const rates = pairedRates(history, from, to);
       const reference = referenceRate(rates, currentMonth, config);
       if (reference === null) continue;
-      const strength = recentStrength(
+      const recent = recentRates(
         rates,
         currentRate,
         market.date,
         from === "house" || to === "house" ? houseDate : null,
         config,
       );
-      if (strength === null) continue;
+      if (!recent) continue;
       hasComparableRoute = true;
 
       const costs =
@@ -196,7 +195,26 @@ export function evaluateConversions(
         Math.log1p(-config.costPct[to] / 100);
       const advantagePct = Math.expm1(currentRate - reference + costs) * 100;
       if (!clearsThreshold(advantagePct, config.minimumAdvantagePct)) continue;
-      if (!clearsThreshold(strength, config.minimumRelativeStrengthPct)) {
+
+      // Cashing out needs an actual recent improvement in rial purchasing power.
+      // Other destinations can qualify while their favorable valuation persists.
+      const confirmed =
+        to === "rial"
+          ? clearsThreshold(
+              Math.expm1(
+                recent.recentFloor - Math.max(currentRate, recent.alignedRate),
+              ) * 100,
+              config.minimumRialStrengthPct,
+            )
+          : clearsThreshold(
+              Math.expm1(
+                Math.min(recent.recentFloor, recent.alignedRate) -
+                  reference +
+                  costs,
+              ) * 100,
+              config.minimumAdvantagePct,
+            );
+      if (!confirmed) {
         hasUnconfirmedAdvantage = true;
         continue;
       }
