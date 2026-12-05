@@ -181,8 +181,7 @@ h2 {
   margin-bottom: 10px;
 }
 .market-quotes,
-.conversion-results,
-.conversion-fields {
+.conversion-results {
   display: grid;
   gap: 12px;
 }
@@ -228,10 +227,8 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 .market-quote-meta,
-.conversion-heading p,
-.conversion-result p,
-.conversion-result small,
-.conversion-house {
+.conversion-method,
+.conversion-result p {
   color: #566a61;
   font-size: 12px;
 }
@@ -239,11 +236,10 @@ h2 {
   padding: 16px;
   margin-bottom: 12px;
 }
-.conversion-heading p {
+.conversion-method {
   margin: 4px 0 12px;
 }
-.conversion-results,
-.conversion-fields {
+.conversion-results {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .conversion-result {
@@ -258,79 +254,11 @@ h2 {
   line-height: 1.6;
   font-weight: 700;
 }
-.conversion-result strong[data-convert="true"] {
+.conversion-action {
   color: var(--primary);
 }
-.conversion-result small {
-  display: block;
-  margin-top: 6px;
-}
-.conversion-house {
-  margin-top: 10px;
-}
-.conversion-details {
-  margin-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.conversion-details summary {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  cursor: pointer;
-  font-weight: 600;
-}
-.conversion-details[open] summary svg {
-  transform: rotate(180deg);
-}
-.conversion-details-body ol {
-  padding-inline-start: 20px;
-  list-style: decimal;
-  color: #566a61;
-}
-.conversion-details-body li + li {
-  margin-top: 4px;
-}
-.conversion-form {
-  display: grid;
-  gap: 12px;
-  margin-top: 16px;
-}
-.conversion-form label {
-  display: grid;
-  gap: 5px;
-  font-size: 12px;
-}
-.conversion-house-field {
-  width: min(100%, 460px);
-}
-.conversion-form input,
-.conversion-form select {
-  width: 100%;
-  min-height: 44px;
-  padding: 8px 10px;
-  border: 1px solid #dce5df;
-  border-radius: 8px;
-  background: white;
-}
-.conversion-form legend {
-  margin-bottom: 6px;
-  font-weight: 600;
-  font-size: 12px;
-}
-.conversion-form-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-.conversion-form-actions .button {
-  min-height: 44px;
-}
 @media (max-width: 720px) {
-  .conversion-results,
-  .conversion-fields {
+  .conversion-results {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

@@ -1,40 +1,45 @@
-import { z } from "zod";
 import { jalali } from "./date";
 import type { MarketPrices, PriceRecord } from "./types";
 
-export const assets = ["rial", "gold", "usdt", "house"] as const;
+const assets = ["rial", "gold", "usdt", "house"] as const;
 export type Asset = (typeof assets)[number];
 
-const cost = z.number().min(0).max(99);
-export const conversionConfigSchema = z
-  .object({
-    houseItemId: z.string(),
-    lookbackMonths: z.number().int().min(1).max(120),
-    minimumMonths: z.number().int().min(1).max(120),
-    minimumAdvantagePct: z.number().min(0).max(100),
-    maximumHouseAgeDays: z.number().int().min(0).max(365),
-    costPct: z.object({ rial: cost, gold: cost, usdt: cost, house: cost }),
-  })
-  .refine((config) => config.minimumMonths <= config.lookbackMonths);
+export type ConversionConfig = {
+  houseItemId: string;
+  lookbackMonths: number;
+  minimumMonths: number;
+  minimumAdvantagePct: number;
+  maximumHouseAgeDays: number;
+  recentWindowDays: number;
+  maximumRecentObservationAgeDays: number;
+  minimumRelativeStrengthPct: number;
+  costPct: Record<Asset, number>;
+};
 
-export type ConversionConfig = z.infer<typeof conversionConfigSchema>;
-
+export const defaultHouseItemName = "هر متر مربع آپارتمان ۱۰۰ متری پیام";
 export const defaultConversionConfig: ConversionConfig = {
   houseItemId: "",
   lookbackMonths: 12,
   minimumMonths: 3,
   minimumAdvantagePct: 5,
-  maximumHouseAgeDays: 30,
+  maximumHouseAgeDays: 14,
+  recentWindowDays: 60,
+  maximumRecentObservationAgeDays: 21,
+  minimumRelativeStrengthPct: 2,
   costPct: { rial: 0, gold: 1, usdt: 0.5, house: 3 },
 };
 
 type Prices = Record<Asset, number | null>;
-type Route = { to: Asset; months: number; advantagePct: number };
-type Reasons = { evaluated: number; best: Route | null };
-export type ConversionSignal = {
-  from: Asset;
-  decision: "convert" | "hold" | "insufficient";
-} & Reasons;
+type Observation = { day: string; month: number; prices: Prices };
+type Rate = { day: string; month: number; logRatio: number };
+type Route = { to: Asset; advantagePct: number };
+export type ConversionSignal = { from: Asset } & (
+  | { decision: "convert"; route: Route }
+  | {
+      decision: "hold";
+      reason: "below-threshold" | "unconfirmed" | "insufficient";
+    }
+);
 
 const tomanPerRial = 0.1;
 
@@ -51,6 +56,10 @@ function monthIndex(date: string) {
   return year * 12 + month - 1;
 }
 
+function daysBetween(later: string, earlier: string) {
+  return (Date.parse(later) - Date.parse(earlier)) / 86_400_000;
+}
+
 function logRate(prices: Prices, from: Asset, to: Asset) {
   const source = prices[from];
   const target = prices[to];
@@ -59,49 +68,78 @@ function logRate(prices: Prices, from: Asset, to: Asset) {
     : null;
 }
 
+function pairedRates(history: Observation[], from: Asset, to: Asset) {
+  const rates: Rate[] = [];
+  for (const row of history) {
+    if (rates.at(-1)?.day === row.day) continue;
+    const logRatio = logRate(row.prices, from, to);
+    if (logRatio !== null)
+      rates.push({ day: row.day, month: row.month, logRatio });
+  }
+  return rates;
+}
+
 function referenceRate(
-  history: { day: string; month: number; prices: Prices }[],
-  from: Asset,
-  to: Asset,
+  rates: Rate[],
+  currentMonth: number,
+  config: ConversionConfig,
 ) {
   const months = new Map<number, { sum: number; count: number }>();
-  let lastDay = "";
-  for (const row of history) {
-    if (row.day === lastDay) continue;
-    const ratio = logRate(row.prices, from, to);
-    if (ratio === null) continue;
-    lastDay = row.day;
-    const month = months.get(row.month) ?? { sum: 0, count: 0 };
-    month.sum += ratio;
-    month.count++;
-    months.set(row.month, month);
+  for (const { month, logRatio } of rates) {
+    if (month >= currentMonth || month < currentMonth - config.lookbackMonths)
+      continue;
+    const totals = months.get(month) ?? { sum: 0, count: 0 };
+    totals.sum += logRatio;
+    totals.count++;
+    months.set(month, totals);
   }
-  const mean =
-    [...months.values()].reduce(
-      (sum, month) => sum + month.sum / month.count,
-      0,
-    ) / months.size;
-  return { mean, months: months.size };
+  if (months.size === 0 || months.size < config.minimumMonths) return null;
+  const sum = [...months.values()].reduce(
+    (mean, month) => mean + month.sum / month.count,
+    0,
+  );
+  return sum / months.size;
+}
+
+function recentStrength(
+  rates: Rate[],
+  currentRate: number,
+  today: string,
+  houseDate: string | null,
+  config: ConversionConfig,
+) {
+  const anchorDate = houseDate ?? today;
+  const [latest, previous] = rates.filter((rate) => rate.day < anchorDate);
+  if (
+    !latest ||
+    !previous ||
+    daysBetween(today, latest.day) > config.maximumRecentObservationAgeDays ||
+    daysBetween(today, previous.day) > config.recentWindowDays
+  )
+    return null;
+
+  // Confirm housing movement with same-day recorded prices as well as the current estimate.
+  const aligned = houseDate
+    ? rates.find((rate) => rate.day === houseDate)
+    : null;
+  if (houseDate && !aligned) return null;
+  const effectiveRate = Math.max(currentRate, aligned?.logRatio ?? currentRate);
+  return (
+    Math.expm1(Math.min(latest.logRatio, previous.logRatio) - effectiveRate) *
+    100
+  );
 }
 
 export function evaluateConversions(
   records: readonly PriceRecord[],
   market: MarketPrices,
   config: ConversionConfig,
-): {
-  houseDate: string | null;
-  houseIsCurrent: boolean;
-  signals: ConversionSignal[];
-} {
+): ConversionSignal[] {
   const ordered = records
     .filter((record) => record.record_date <= market.date)
     .sort((a, b) => compareRecords(b, a));
   const house = ordered.find((record) => record.item_id === config.houseItemId);
   const houseDate = house?.record_date ?? null;
-  const houseIsCurrent =
-    houseDate !== null &&
-    (Date.parse(market.date) - Date.parse(houseDate)) / 86_400_000 <=
-      config.maximumHouseAgeDays;
   const current: Prices = {
     rial: tomanPerRial,
     gold:
@@ -114,58 +152,67 @@ export function evaluateConversions(
       market.currency.source !== "tgju-usd"
         ? market.currency.value
         : null,
-    house: houseIsCurrent ? (house?.price_toman ?? null) : null,
+    house:
+      house &&
+      daysBetween(market.date, house.record_date) <= config.maximumHouseAgeDays
+        ? house.price_toman
+        : null,
   };
   const currentMonth = monthIndex(market.date);
-  const history = ordered
-    .map((record) => ({
-      day: record.record_date,
-      month: monthIndex(record.record_date),
-      prices: {
-        rial: tomanPerRial,
-        gold: record.gold_18k_price_toman,
-        usdt: record.usdt_price_toman,
-        house:
-          record.item_id === config.houseItemId ? record.price_toman : null,
-      },
-    }))
-    .filter(
-      ({ month }) =>
-        month < currentMonth && month >= currentMonth - config.lookbackMonths,
-    );
+  const history = ordered.map((record) => ({
+    day: record.record_date,
+    month: monthIndex(record.record_date),
+    prices: {
+      rial: tomanPerRial,
+      gold: record.gold_18k_price_toman,
+      usdt: record.usdt_price_toman,
+      house: record.item_id === config.houseItemId ? record.price_toman : null,
+    },
+  }));
 
-  return {
-    houseDate,
-    houseIsCurrent,
-    signals: assets.map((from) => {
-      let best: Route | null = null;
-      let evaluated = 0;
-      for (const to of assets) {
-        if (from === to) continue;
-        const currentRate = logRate(current, from, to);
-        if (currentRate === null) continue;
-        const reference = referenceRate(history, from, to);
-        if (reference.months < config.minimumMonths) continue;
-        const costs =
-          Math.log1p(-config.costPct[from] / 100) +
-          Math.log1p(-config.costPct[to] / 100);
-        const advantagePct =
-          Math.expm1(currentRate - reference.mean + costs) * 100;
-        evaluated++;
-        if (!best || advantagePct > best.advantagePct) {
-          best = { to, months: reference.months, advantagePct };
-        }
+  return assets.map((from) => {
+    let best: Route | null = null;
+    let hasComparableRoute = false;
+    let hasUnconfirmedAdvantage = false;
+    for (const to of assets) {
+      if (from === to) continue;
+      const currentRate = logRate(current, from, to);
+      if (currentRate === null) continue;
+      const rates = pairedRates(history, from, to);
+      const reference = referenceRate(rates, currentMonth, config);
+      if (reference === null) continue;
+      const strength = recentStrength(
+        rates,
+        currentRate,
+        market.date,
+        from === "house" || to === "house" ? houseDate : null,
+        config,
+      );
+      if (strength === null) continue;
+      hasComparableRoute = true;
+
+      const costs =
+        Math.log1p(-config.costPct[from] / 100) +
+        Math.log1p(-config.costPct[to] / 100);
+      const advantagePct = Math.expm1(currentRate - reference + costs) * 100;
+      if (!clearsThreshold(advantagePct, config.minimumAdvantagePct)) continue;
+      if (!clearsThreshold(strength, config.minimumRelativeStrengthPct)) {
+        hasUnconfirmedAdvantage = true;
+        continue;
       }
-      if (!best) return { from, evaluated, best, decision: "insufficient" };
-      const crossesThreshold =
-        best.advantagePct > 1e-9 &&
-        best.advantagePct + 1e-9 >= config.minimumAdvantagePct;
-      return {
-        from,
-        evaluated,
-        best,
-        decision: crossesThreshold ? "convert" : "hold",
-      };
-    }),
-  };
+      if (!best || advantagePct > best.advantagePct)
+        best = { to, advantagePct };
+    }
+    if (best) return { from, decision: "convert", route: best };
+    const reason = hasUnconfirmedAdvantage
+      ? "unconfirmed"
+      : hasComparableRoute
+        ? "below-threshold"
+        : "insufficient";
+    return { from, decision: "hold", reason };
+  });
+}
+
+function clearsThreshold(change: number, minimum: number) {
+  return change > 1e-9 && change + 1e-9 >= minimum;
 }

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { hasAccess } from "@/lib/auth";
 import { LoginForm } from "@/components/login-form";
 import { RetryButton } from "@/components/retry-button";
@@ -62,4 +63,3 @@ export default async function Home() {
     </main>
   );
 }
-import { Suspense } from "react";
