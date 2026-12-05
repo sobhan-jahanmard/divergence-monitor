@@ -29,7 +29,7 @@ import {
   latestChange,
   type Point,
 } from "@/lib/metrics";
-import { number } from "@/lib/format";
+import { digitsFa, number } from "@/lib/format";
 import { jalali } from "@/lib/date";
 import type { PriceItem, PriceRecord, Aggregation } from "@/lib/types";
 import { PointDetailsDialog } from "./point-details-dialog";
@@ -42,6 +42,7 @@ const metrics = [
     key: "toman",
     title: "قیمت به تومان",
     unit: "تومان",
+    formula: "قیمت ثبت‌شده مورد انتخاب‌شده",
     color: "#216d5b",
     icon: Building2,
   },
@@ -49,6 +50,7 @@ const metrics = [
     key: "usdt",
     title: "قیمت به تتر",
     unit: "تتر",
+    formula: "قیمت مورد ÷ قیمت هر تتر",
     color: "#5375bb",
     icon: CircleDollarSign,
   },
@@ -56,7 +58,16 @@ const metrics = [
     key: "gold",
     title: "قیمت به گرم طلا",
     unit: "گرم طلای ۱۸ عیار",
+    formula: "قیمت مورد ÷ قیمت هر گرم طلای ۱۸ عیار",
     color: "#b18b41",
+    icon: Coins,
+  },
+  {
+    key: "goldUsdt",
+    title: "قیمت طلا به USDT",
+    unit: "تتر برای هر گرم",
+    formula: "قیمت هر گرم طلای ۱۸ عیار ÷ قیمت هر تتر در همان ثبت",
+    color: "#76528b",
     icon: Coins,
   },
 ] as const;
@@ -422,11 +433,7 @@ function Chart({
       )}
       <div className="chart-footer">
         <span className="legend-dot" style={{ background: metric.color }} />
-        {metric.key === "toman"
-          ? "قیمت ثبت‌شده مورد انتخاب‌شده"
-          : metric.key === "usdt"
-            ? "قیمت مورد ÷ قیمت هر تتر"
-            : "قیمت مورد ÷ قیمت هر گرم طلای ۱۸ عیار"}
+        {metric.formula}
         {metric.key !== "toman" && average !== null && (
           <span className="chart-average-legend">
             <span style={{ borderColor: metric.color }} />
@@ -443,10 +450,6 @@ function Chart({
     </section>
   );
 }
-function digitsFa(s: string) {
-  return s.replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
-}
-
 function HistoryCharts({
   records,
   items,
@@ -466,6 +469,7 @@ function HistoryCharts({
       toman: null,
       usdt: averagePrice(records, "usdt"),
       gold: averagePrice(records, "gold"),
+      goldUsdt: averagePrice(records, "goldUsdt"),
     }),
     [records],
   );

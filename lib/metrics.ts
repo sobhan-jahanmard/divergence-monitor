@@ -6,8 +6,10 @@ export type Point = {
   toman: number;
   usdt: number | null;
   gold: number | null;
+  goldUsdt: number | null;
   records: PriceRecord[];
 };
+export type MetricKey = Exclude<keyof Point, "date" | "label" | "records">;
 export function convert(r: PriceRecord): Point {
   return {
     date: r.record_date,
@@ -17,6 +19,10 @@ export function convert(r: PriceRecord): Point {
     gold: r.gold_18k_price_toman
       ? r.price_toman / r.gold_18k_price_toman
       : null,
+    goldUsdt:
+      r.gold_18k_price_toman && r.usdt_price_toman
+        ? r.gold_18k_price_toman / r.usdt_price_toman
+        : null,
     records: [r],
   };
 }
@@ -31,7 +37,7 @@ export function aggregate(records: PriceRecord[], mode: Aggregation): Point[] {
     groups.set(key, [...(groups.get(key) || []), p]);
   }
   return [...groups].map(([label, ps]) => {
-    const avg = (key: "toman" | "usdt" | "gold") => {
+    const avg = (key: MetricKey) => {
       const v = ps.map((p) => p[key]).filter((n): n is number => n !== null);
       return v.length ? v.reduce((a, b) => a + b / v.length, 0) : null;
     };
@@ -41,6 +47,7 @@ export function aggregate(records: PriceRecord[], mode: Aggregation): Point[] {
       toman: avg("toman")!,
       usdt: avg("usdt"),
       gold: avg("gold"),
+      goldUsdt: avg("goldUsdt"),
       records: ps.flatMap((point) => point.records),
     };
   });
@@ -49,7 +56,7 @@ export function percentChange(start: number | null, end: number | null) {
   if (start === null || start === 0 || end === null) return null;
   return ((end - start) / start) * 100;
 }
-export function latestChange(points: Point[], key: "toman" | "usdt" | "gold") {
+export function latestChange(points: Point[], key: MetricKey) {
   const valid = points
     .map((p) => p[key])
     .filter((v): v is number => v !== null);
@@ -60,7 +67,7 @@ export function latestChange(points: Point[], key: "toman" | "usdt" | "gold") {
     change: percentChange(prev, latest),
   };
 }
-export function averagePrice(records: PriceRecord[], key: "usdt" | "gold") {
+export function averagePrice(records: PriceRecord[], key: Exclude<MetricKey, "toman">) {
   // Each Jalali month has equal weight, regardless of its record count.
   const values = aggregate(records, "monthly")
     .map((point) => point[key])

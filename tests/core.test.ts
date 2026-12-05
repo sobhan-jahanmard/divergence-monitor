@@ -83,6 +83,17 @@ describe("financial calculations", () => {
       aggregate([record("2024-03-20", 100, null, null)], "yearly")[0].usdt,
     ).toBeNull();
   });
+  it("derives gold in USDT from each same-record pair before averaging", () => {
+    const rows = [
+      record("2024-03-20", 300, 10, 30),
+      record("2024-03-20", 400, 20, 100),
+      record("2024-03-21", 200, null, 50),
+      record("2024-03-22", 600, 40, null),
+    ];
+    expect(aggregate(rows, "daily").map((point) => point.goldUsdt)).toEqual([3, 5, null, null]);
+    expect(aggregate(rows, "monthly")[0].goldUsdt).toBe(4);
+    expect(averagePrice(rows, "goldUsdt")).toBe(4);
+  });
   it("uses previous valid value across missing records", () => {
     const p = aggregate(
       [

@@ -3,6 +3,7 @@ vi.mock("server-only", () => ({}));
 import {
   fetchGold,
   fetchTetherRate,
+  fetchTodayMarketPrices,
   goldClose,
   historyClose,
   nobitexClose,
@@ -11,6 +12,52 @@ import {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("dashboard market quotes", () => {
+  const now = new Date("2026-12-05T09:00:00Z");
+  const snapshot = (symbol: string, day: string, price: number) => ({
+    symbol,
+    currency: "IRT",
+    stale: false,
+    timestamp_jalali: `${day} 09:00:00`,
+    price,
+  });
+
+  it("uses one snapshot, prefers true USDT and labels yesterday's gold", async () => {
+    const request = vi.fn(async (input: URL | string, options: RequestInit) => {
+      expect(options.cache).toBe("no-store");
+      if (String(input).endsWith("popular.json")) return Response.json({ data: [
+        snapshot("USDT_IRR", "1405/09/14", 302500),
+        snapshot("USD_IRR_FREE", "1405/09/14", 294050),
+        snapshot("GOLD_18K_IRR", "1405/09/13", 26837600),
+      ] });
+      return Response.json({ meta: { symbol: "GOLD_18K_IRR", currency: "IRT" }, data: [] });
+    });
+    vi.stubGlobal("fetch", request);
+    expect(await fetchTodayMarketPrices(now)).toEqual({
+      date: "2026-12-05",
+      currency: { value: 302500, date: "2026-12-05", source: "tgju-usdt", current: true },
+      gold: { value: 26837600, date: "2026-12-04", source: "tgju-gold", current: false },
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("labels today's USD separately when both tether sources have no quote", async () => {
+    vi.stubGlobal("fetch", async (input: URL | string) => {
+      const url = String(input);
+      if (url.endsWith("popular.json")) return Response.json({ data: [
+        snapshot("USDT_IRR", "1405/09/13", 302500),
+        snapshot("USD_IRR_FREE", "1405/09/14", 294050),
+        snapshot("GOLD_18K_IRR", "1405/09/14", 26837600),
+      ] });
+      if (url.includes("nobitex")) return Response.json({ s: "no_data" });
+      return Response.json({ meta: { symbol: "USDT_IRR", currency: "IRT" }, data: [] });
+    });
+    expect((await fetchTodayMarketPrices(now)).currency).toEqual({
+      value: 294050, date: "2026-12-05", source: "tgju-usd", current: true,
+    });
+  });
 });
 
 describe("historical market prices", () => {

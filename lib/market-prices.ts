@@ -1,5 +1,6 @@
 import "server-only";
-import { gregorian } from "./date";
+import { gregorian, jalali, tehranToday } from "./date";
+import type { MarketPrices, MarketQuote } from "./types";
 
 const MARKET_DATA =
   "https://raw.githubusercontent.com/iran-market/iran-market.github.io/main/data";
@@ -10,7 +11,7 @@ function toman(value: unknown) {
   const amount = Number(value);
   if (!Number.isFinite(amount) || amount <= 0) return null;
   const rounded = Math.round(amount);
-  return Number.isSafeInteger(rounded) ? rounded : null;
+  return rounded > 0 && Number.isSafeInteger(rounded) ? rounded : null;
 }
 
 function tehranDate(timestamp: number) {
@@ -83,9 +84,13 @@ export function goldClose(payload: unknown, jalaliDate: string) {
   return historyClose(payload, jalaliDate, "GOLD_18K_IRR");
 }
 
-async function fetchHistory(symbol: MarketSymbol, jalaliDate: string) {
+async function fetchHistory(
+  symbol: MarketSymbol,
+  jalaliDate: string,
+  fresh = false,
+) {
   const response = await fetch(`${MARKET_DATA}/history/${symbol}.json`, {
-    next: { revalidate: 3600 },
+    ...(fresh ? { cache: "no-store" } : { next: { revalidate: 3600 } }),
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok)
@@ -93,14 +98,22 @@ async function fetchHistory(symbol: MarketSymbol, jalaliDate: string) {
   return historyClose(await response.json(), jalaliDate, symbol);
 }
 
-async function fetchLatest(symbol: MarketSymbol, jalaliDate: string) {
+async function fetchSnapshot(fresh = false): Promise<{ data?: unknown }> {
   const latestResponse = await fetch(`${MARKET_DATA}/popular.json`, {
-    next: { revalidate: 300 },
+    ...(fresh ? { cache: "no-store" } : { next: { revalidate: 300 } }),
     signal: AbortSignal.timeout(10000),
   });
   if (!latestResponse.ok)
-    throw new Error(`قیمت فعلی ${symbol} پاسخ ${latestResponse.status} داد.`);
-  const latest = (await latestResponse.json()) as { data?: unknown };
+    throw new Error(`قیمت فعلی بازار پاسخ ${latestResponse.status} داد.`);
+  return latestResponse.json();
+}
+
+function snapshotQuote(
+  latest: { data?: unknown },
+  symbol: MarketSymbol,
+  jalaliDate: string,
+  source: MarketQuote["source"],
+): MarketQuote | null {
   if (!Array.isArray(latest.data)) return null;
   const row = latest.data.find(
     (item) =>
@@ -115,19 +128,36 @@ async function fetchLatest(symbol: MarketSymbol, jalaliDate: string) {
         stale?: unknown;
       }
     | undefined;
-  return row?.currency === "IRT" &&
-    row.stale === false &&
-    typeof row.timestamp_jalali === "string" &&
-    row.timestamp_jalali.startsWith(`${jalaliDate} `)
-    ? toman(row.price)
-    : null;
+  if (row?.currency !== "IRT" || typeof row.timestamp_jalali !== "string")
+    return null;
+  const quoteDay = row.timestamp_jalali.split(" ")[0];
+  const date = gregorian(quoteDay);
+  const value = toman(row.price);
+  if (!date || quoteDay > jalaliDate || value === null) return null;
+  return {
+    value,
+    date,
+    source,
+    current: row.stale === false && quoteDay === jalaliDate,
+  };
 }
+
+const tgjuSources = {
+  GOLD_18K_IRR: "tgju-gold",
+  USDT_IRR: "tgju-usdt",
+  USD_IRR_FREE: "tgju-usd",
+} as const;
 
 async function fetchTgju(symbol: MarketSymbol, jalaliDate: string) {
   if (tehranDate(Date.now() / 1000) === gregorian(jalaliDate)) {
     try {
-      const latest = await fetchLatest(symbol, jalaliDate);
-      if (latest !== null) return latest;
+      const latest = snapshotQuote(
+        await fetchSnapshot(),
+        symbol,
+        jalaliDate,
+        tgjuSources[symbol],
+      );
+      if (latest?.current) return latest.value;
     } catch (error) {
       console.error(`TGJU latest ${symbol} lookup failed:`, error);
     }
@@ -137,6 +167,63 @@ async function fetchTgju(symbol: MarketSymbol, jalaliDate: string) {
 
 export async function fetchGold(jalaliDate: string) {
   return fetchTgju("GOLD_18K_IRR", jalaliDate);
+}
+
+async function optional<T>(request: Promise<T>, source: string) {
+  try {
+    return await request;
+  } catch (error) {
+    console.error(`Dashboard ${source} lookup failed:`, error);
+    return null;
+  }
+}
+
+export async function fetchTodayMarketPrices(
+  now = new Date(),
+): Promise<MarketPrices> {
+  const date = tehranToday(now);
+  const day = jalali(date);
+  const snapshot = (await optional(fetchSnapshot(true), "TGJU snapshot")) ?? {};
+  const gold = snapshotQuote(snapshot, "GOLD_18K_IRR", day, "tgju-gold");
+  const tether = snapshotQuote(snapshot, "USDT_IRR", day, "tgju-usdt");
+  const dollar = snapshotQuote(snapshot, "USD_IRR_FREE", day, "tgju-usd");
+
+  function todayQuote(
+    value: number | null,
+    source: MarketQuote["source"],
+  ): MarketQuote | null {
+    return value === null ? null : { value, source, date, current: true };
+  }
+
+  async function archiveQuote(symbol: MarketSymbol) {
+    return todayQuote(
+      await optional(fetchHistory(symbol, day, true), symbol),
+      tgjuSources[symbol],
+    );
+  }
+
+  async function currencyQuote() {
+    if (tether?.current) return tether;
+    const [nobitex, archivedTether, latestDollar] = await Promise.all([
+      optional(fetchUsdt(day), "Nobitex"),
+      archiveQuote("USDT_IRR"),
+      dollar?.current ? dollar : archiveQuote("USD_IRR_FREE"),
+    ]);
+    const lastReported =
+      dollar && (!tether || dollar.date > tether.date) ? dollar : tether;
+    return (
+      todayQuote(nobitex, "nobitex") ??
+      archivedTether ??
+      latestDollar ??
+      lastReported
+    );
+  }
+
+  const [goldQuote, currency] = await Promise.all([
+    gold?.current ? gold : archiveQuote("GOLD_18K_IRR"),
+    currencyQuote(),
+  ]);
+  return { date, gold: goldQuote ?? gold, currency };
 }
 
 export async function fetchTetherRate(jalaliDate: string): Promise<{
