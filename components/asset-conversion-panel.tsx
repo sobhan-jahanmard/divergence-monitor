@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import {
+  conversionCosts,
   defaultConversionConfig,
   defaultHouseItemName,
   evaluateConversions,
@@ -21,6 +22,36 @@ const holdReasons = {
   unconfirmed: "نرخ‌های ثبت‌شده، تبدیل را تأیید نکردند.",
   insufficient: "نرخ معتبر یا دادهٔ قابل مقایسه در این بازه وجود ندارد.",
 };
+
+function ConversionDetails({ from, to }: { from: Asset; to: Asset | null }) {
+  const { costPct, minimumAdvantagePct } = defaultConversionConfig;
+  const costs = to === null ? null : conversionCosts(costPct, from, to);
+
+  return (
+    <dl className="conversion-costs">
+      <div>
+        <dt>هزینهٔ فروش</dt>
+        <dd>{number(costs?.sellPct ?? costPct[from])}٪</dd>
+      </div>
+      {to !== null && costs && (
+        <>
+          <div>
+            <dt>هزینهٔ خرید {labels[to]}</dt>
+            <dd>{number(costs.buyPct)}٪</dd>
+          </div>
+          <div>
+            <dt>هزینهٔ کل تبدیل</dt>
+            <dd>{number(costs.totalPct)}٪</dd>
+          </div>
+        </>
+      )}
+      <div>
+        <dt>حداقل مزیت پس از هزینه‌ها</dt>
+        <dd>{number(minimumAdvantagePct)}٪</dd>
+      </div>
+    </dl>
+  );
+}
 
 export function AssetConversionPanel({
   records,
@@ -89,6 +120,10 @@ export function AssetConversionPanel({
                 <p>{holdReasons[signal.reason]}</p>
               </>
             )}
+            <ConversionDetails
+              from={signal.from}
+              to={signal.decision === "convert" ? signal.route.to : null}
+            />
           </article>
         ))}
       </div>

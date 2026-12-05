@@ -21,6 +21,17 @@ export const defaultConversionConfig: ConversionConfig = {
   costPct: { rial: 0, gold: 1, usdt: 0.5, house: 3 },
 };
 
+export function conversionCosts(
+  costPct: ConversionConfig["costPct"],
+  from: Asset,
+  to: Asset,
+) {
+  const sellPct = costPct[from];
+  const buyPct = costPct[to];
+  const totalPct = sellPct + buyPct - (sellPct * buyPct) / 100;
+  return { sellPct, buyPct, totalPct };
+}
+
 type Prices = Record<Asset, number | null>;
 type Observation = { day: string; month: string; prices: Prices };
 type Rate = { day: string; month: string; logRatio: number };
@@ -148,9 +159,9 @@ export function evaluateConversions(
       if (alignedRate === null) continue;
       hasComparableRoute = true;
 
-      const costs =
-        Math.log1p(-config.costPct[from] / 100) +
-        Math.log1p(-config.costPct[to] / 100);
+      const costs = Math.log1p(
+        -conversionCosts(config.costPct, from, to).totalPct / 100,
+      );
       const advantagePct = Math.expm1(currentRate - reference + costs) * 100;
       if (!clearsThreshold(advantagePct, config.minimumAdvantagePct)) continue;
 

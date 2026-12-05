@@ -257,6 +257,26 @@ h2 {
 .conversion-action {
   color: var(--primary);
 }
+.conversion-costs {
+  margin-top: 8px;
+  border-top: 1px solid #dce5df;
+  padding-top: 8px;
+  display: grid;
+  gap: 4px;
+  color: #566a61;
+  font-size: 12px;
+}
+.conversion-costs > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.conversion-costs dd {
+  color: var(--foreground);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 @media (max-width: 720px) {
   .conversion-results {
     grid-template-columns: repeat(2, minmax(0, 1fr));
